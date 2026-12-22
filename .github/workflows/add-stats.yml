@@ -1,0 +1,52 @@
+name: Add stats export
+
+on: push
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch main.py
+        run: |
+          from pathlib import Path
+
+          p = Path("main.py")
+          s = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+          old = """    text_lower = text.lower()
+
+              if text_lower in ["/export", "/выгрузить"]:
+          """
+
+          new = """    text_lower = text.lower()
+
+              if text_lower in ["/stats", "/статистика"]:
+                  if abs(db_id) in ADMIN_IDS:
+                      import stats_export
+                      await stats_export.send_stats(session, chat_id, user_id=user_id)
+                  else:
+                      await send_message(session, chat_id, MESSAGES["admin_only"], user_id=user_id)
+                  return
+
+              if text_lower in ["/export", "/выгрузить"]:
+          """
+
+          if "/stats" in s and "stats_export" in s:
+              print("ALREADY PATCHED")
+          elif old in s:
+              p.write_text(s.replace(old, new, 1), encoding="utf-8")
+              print("PATCHED")
+          else:
+              print("PATTERN NOT FOUND")
+          PY
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add main.py
+          git diff --cached --quiet || git commit -m "Add /stats export (xlsx)"
+          git push
