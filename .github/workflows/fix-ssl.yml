@@ -1,0 +1,79 @@
+name: Fix upload SSL
+
+on: push
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch stats_export.py
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("stats_export.py")
+          s = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+          helper = """def _upload_ssl_context():
+              import ssl
+              import certifi
+              ctx = ssl.create_default_context(cafile=certifi.where())
+              base = os.path.dirname(os.path.abspath(__file__))
+              for pth in (os.path.join(base, "full_certs.pem"), "full_certs.pem", "/app/full_certs.pem"):
+                  if os.path.exists(pth):
+                      try:
+                          ctx.load_verify_locations(cafile=pth)
+                      except Exception:
+                          pass
+                      break
+              return ctx
+
+
+          async def api_upload_file(session, file_path, filename):"""
+
+          old1 = "async def api_upload_file(session, file_path, filename):"
+          old2 = """    with open(file_path, "rb") as f:
+                  data = aiohttp.FormData()
+                  data.add_field("data", f, filename=filename)
+                  async with session.post(upload_url, data=data) as up_resp:
+                      up_text = await up_resp.text()
+                      log.info("Upload file -> %s: %s", up_resp.status, up_text[:300])
+                      try:
+                          result = json.loads(up_text)
+                      except Exception:
+                          result = {}"""
+
+          new2 = """    with open(file_path, "rb") as f:
+                  data = aiohttp.FormData()
+                  data.add_field("data", f, filename=filename)
+                  connector = aiohttp.TCPConnector(ssl=_upload_ssl_context())
+                  async with aiohttp.ClientSession(connector=connector) as up_session:
+                      async with up_session.post(upload_url, data=data) as up_resp:
+                          up_text = await up_resp.text()
+                          log.info("Upload file -> %s: %s", up_resp.status, up_text[:300])
+                          try:
+                              result = json.loads(up_text)
+                          except Exception:
+                              result = {}"""
+
+          if "_upload_ssl_context" in s:
+              print("ALREADY PATCHED")
+          elif old1 in s and old2 in s:
+              s = s.replace(old1, helper, 1)
+              s = s.replace(old2, new2, 1)
+              p.write_text(s, encoding="utf-8")
+              print("PATCHED")
+          else:
+              print("PATTERN NOT FOUND")
+          PY
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add stats_export.py
+          git diff --cached --quiet || git commit -m "Fix SSL for MAX upload host"
+          git push
