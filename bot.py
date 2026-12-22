@@ -1246,9 +1246,10 @@ async def main():
         log.info("Удаляю webhook (DELETE /subscriptions)...")
         try:
             async with session.delete(
-                f"{BASE_URL}/subscriptions",
-                headers={"Authorization": MAX_TOKEN}
-            ) as resp:
+            f"{BASE_URL}/subscriptions",
+            headers={"Authorization": MAX_TOKEN},
+            params={"url": ""}
+        ) as resp:
                 log.info("DELETE /subscriptions -> статус %s", resp.status)
                 resp_text = await resp.text()
                 log.info("Ответ: %s", resp_text)
