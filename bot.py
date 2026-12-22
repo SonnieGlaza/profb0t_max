@@ -60,7 +60,6 @@ def init_db():
     """)
     c.execute("ALTER TABLE answers ADD COLUMN IF NOT EXISTS consent_status BOOLEAN DEFAULT FALSE")
     c.execute("ALTER TABLE answers ADD COLUMN IF NOT EXISTS created_at TIMESTAMP")
-    c.execute("ALTER TABLE progress ADD COLUMN IF NOT EXISTS started_at TIMESTAMP")
     c.execute("""
         CREATE TABLE IF NOT EXISTS progress (
             user_id BIGINT PRIMARY KEY,
@@ -69,6 +68,7 @@ def init_db():
             started INTEGER DEFAULT 0
         )
     """)
+    c.execute("ALTER TABLE progress ADD COLUMN IF NOT EXISTS started_at TIMESTAMP")
     conn.commit()
     conn.close()
 
