@@ -1,0 +1,72 @@
+name: Fix MAX webhook
+
+on: push
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch main.py
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("main.py")
+          s = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+          old = '''        log.info("Удаляю webhook (DELETE /subscriptions)...")
+                  try:
+                      async with session.delete(
+                      f"{BASE_URL}/subscriptions",
+                      headers={"Authorization": MAX_TOKEN},
+                      json={"url": ""}
+                  ) as resp:
+                          log.info("DELETE /subscriptions -> статус %s", resp.status)
+                          resp_text = await resp.text()
+                          log.info("Ответ: %s", resp_text)
+                  except Exception as e:
+                      log.error("Ошибка при удалении webhook: %s", e)
+          '''
+
+          new = '''        log.info("Удаляю webhook-подписки (GET /subscriptions -> DELETE ?url=...)")
+                  try:
+                      async with session.get(
+                          f"{BASE_URL}/subscriptions",
+                          headers={"Authorization": MAX_TOKEN},
+                      ) as resp:
+                          log.info("GET /subscriptions -> статус %s", resp.status)
+                          resp_text = await resp.text()
+                          log.info("Ответ: %s", resp_text)
+                          if resp.status == 200:
+                              for sub in json.loads(resp_text).get("subscriptions", []):
+                                  url = sub.get("url")
+                                  if not url:
+                                      continue
+                                  async with session.delete(
+                                      f"{BASE_URL}/subscriptions",
+                                      params={"url": url},
+                                      headers={"Authorization": MAX_TOKEN},
+                                  ) as del_resp:
+                                      log.info("DELETE /subscriptions %s -> статус %s: %s",
+                                               url, del_resp.status, await del_resp.text())
+                  except Exception as e:
+                      log.error("Ошибка при удалении webhook: %s", e)
+          '''
+
+          if old in s:
+              p.write_text(s.replace(old, new), encoding="utf-8")
+              print("PATCHED")
+          else:
+              print("Nothing to patch")
+          PY
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add main.py
+          git diff --cached --quiet || git commit -m "Fix webhook removal in main.py"
+          git push
