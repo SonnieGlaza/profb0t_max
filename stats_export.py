@@ -223,6 +223,21 @@ def build_stats_xlsx():
     return fname, counts
 
 
+def _upload_ssl_context():
+    import ssl
+    import certifi
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    base = os.path.dirname(os.path.abspath(__file__))
+    for pth in (os.path.join(base, "full_certs.pem"), "full_certs.pem", "/app/full_certs.pem"):
+        if os.path.exists(pth):
+            try:
+                ctx.load_verify_locations(cafile=pth)
+            except Exception:
+                pass
+            break
+    return ctx
+
+
 async def api_upload_file(session, file_path, filename):
     headers = {"Authorization": MAX_TOKEN}
     async with session.post(f"{BASE_URL}/uploads", params={"type": "file"}, headers=headers) as resp:
@@ -238,13 +253,15 @@ async def api_upload_file(session, file_path, filename):
     with open(file_path, "rb") as f:
         data = aiohttp.FormData()
         data.add_field("data", f, filename=filename)
-        async with session.post(upload_url, data=data) as up_resp:
-            up_text = await up_resp.text()
-            log.info("Upload file -> %s: %s", up_resp.status, up_text[:300])
-            try:
-                result = json.loads(up_text)
-            except Exception:
-                result = {}
+        connector = aiohttp.TCPConnector(ssl=_upload_ssl_context())
+        async with aiohttp.ClientSession(connector=connector) as up_session:
+            async with up_session.post(upload_url, data=data) as up_resp:
+                up_text = await up_resp.text()
+                log.info("Upload file -> %s: %s", up_resp.status, up_text[:300])
+                try:
+                    result = json.loads(up_text)
+                except Exception:
+                    result = {}
     token = result.get("token") or meta.get("token")
     if token:
         return {"token": token}
