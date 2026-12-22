@@ -954,6 +954,14 @@ async def handle_message(session, chat_id, db_id, text, user_id=None):
 
     text_lower = text.lower()
 
+    if text_lower in ["/stats", "/статистика"]:
+        if abs(db_id) in ADMIN_IDS:
+            import stats_export
+            await stats_export.send_stats(session, chat_id, user_id=user_id)
+        else:
+            await send_message(session, chat_id, MESSAGES["admin_only"], user_id=user_id)
+        return
+
     if text_lower in ["/export", "/выгрузить"]:
         if abs(db_id) in ADMIN_IDS:
             await export_to_max(session, chat_id, today_only=False, user_id=user_id)
