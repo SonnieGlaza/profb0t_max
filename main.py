@@ -1243,16 +1243,27 @@ async def main():
 
     async with aiohttp.ClientSession(connector=connector) as session:
         # Удаляем webhook
-        log.info("Удаляю webhook (DELETE /subscriptions)...")
+        log.info("Удаляю webhook-подписки (GET /subscriptions -> DELETE ?url=...)")
         try:
-            async with session.delete(
-            f"{BASE_URL}/subscriptions",
-            headers={"Authorization": MAX_TOKEN},
-            json={"url": ""}
-        ) as resp:
-                log.info("DELETE /subscriptions -> статус %s", resp.status)
+            async with session.get(
+                f"{BASE_URL}/subscriptions",
+                headers={"Authorization": MAX_TOKEN},
+            ) as resp:
+                log.info("GET /subscriptions -> статус %s", resp.status)
                 resp_text = await resp.text()
                 log.info("Ответ: %s", resp_text)
+                if resp.status == 200:
+                    for sub in json.loads(resp_text).get("subscriptions", []):
+                        url = sub.get("url")
+                        if not url:
+                            continue
+                        async with session.delete(
+                            f"{BASE_URL}/subscriptions",
+                            params={"url": url},
+                            headers={"Authorization": MAX_TOKEN},
+                        ) as del_resp:
+                            log.info("DELETE /subscriptions %s -> статус %s: %s",
+                                     url, del_resp.status, await del_resp.text())
         except Exception as e:
             log.error("Ошибка при удалении webhook: %s", e)
 
