@@ -1,5 +1,6 @@
 import os
 import json
+import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 
@@ -224,13 +225,30 @@ def build_stats_xlsx():
 
 async def api_upload_file(session, file_path, filename):
     headers = {"Authorization": MAX_TOKEN}
+    async with session.post(f"{BASE_URL}/uploads", params={"type": "file"}, headers=headers) as resp:
+        meta_text = await resp.text()
+        log.info("POST /uploads -> %s: %s", resp.status, meta_text[:300])
+        try:
+            meta = json.loads(meta_text)
+        except Exception:
+            raise Exception(f"POST /uploads -> {resp.status}: {meta_text[:200]}")
+    upload_url = meta.get("url")
+    if not upload_url:
+        raise Exception(f"Не получен url для загрузки: {meta}")
     with open(file_path, "rb") as f:
         data = aiohttp.FormData()
-        data.add_field("file", f, filename=filename)
-        async with session.post(f"{BASE_URL}/uploads?type=file", headers=headers, data=data) as resp:
-            result = await resp.json()
-            log.info("Upload result: %s", result)
-            return result
+        data.add_field("data", f, filename=filename)
+        async with session.post(upload_url, data=data) as up_resp:
+            up_text = await up_resp.text()
+            log.info("Upload file -> %s: %s", up_resp.status, up_text[:300])
+            try:
+                result = json.loads(up_text)
+            except Exception:
+                result = {}
+    token = result.get("token") or meta.get("token")
+    if token:
+        return {"token": token}
+    return result
 
 
 async def api_send_message(session, chat_id, text, attachments=None, user_id=None):
@@ -239,10 +257,19 @@ async def api_send_message(session, chat_id, text, attachments=None, user_id=Non
     body = {"text": text}
     if attachments:
         body["attachments"] = attachments
-    async with session.post(f"{BASE_URL}/messages", params=params, headers=headers, json=body) as resp:
-        resp_text = await resp.text()
-        if resp.status != 200:
-            log.error("POST /messages -> %s: %s", resp.status, resp_text)
+    last = ""
+    for attempt in range(8):
+        async with session.post(f"{BASE_URL}/messages", params=params, headers=headers, json=body) as resp:
+            resp_text = await resp.text()
+            if resp.status == 200:
+                return
+            last = f"{resp.status}: {resp_text[:200]}"
+            if attachments and "attachment.not.ready" in resp_text:
+                await asyncio.sleep(2 + attempt * 2)
+                continue
+            break
+    log.error("POST /messages -> %s", last)
+    raise Exception(last)
 
 
 async def send_stats(session, chat_id, user_id=None):
