@@ -1248,7 +1248,7 @@ async def main():
             async with session.delete(
             f"{BASE_URL}/subscriptions",
             headers={"Authorization": MAX_TOKEN},
-            params={"url": ""}
+            json={"url": ""}
         ) as resp:
                 log.info("DELETE /subscriptions -> статус %s", resp.status)
                 resp_text = await resp.text()
