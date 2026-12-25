@@ -55,11 +55,13 @@ def init_db():
             employment_status TEXT, target_contract TEXT, experience TEXT,
             practice_eval TEXT, events TEXT, resume_status TEXT,
             interview_training TEXT, special_status TEXT, military TEXT,
-            maternity TEXT, graduate TEXT, post_plans TEXT, help_needed TEXT
+            maternity TEXT, graduate TEXT, post_plans TEXT, help_needed TEXT,
+            education_level TEXT
         )
     """)
     c.execute("ALTER TABLE answers ADD COLUMN IF NOT EXISTS consent_status BOOLEAN DEFAULT FALSE")
     c.execute("ALTER TABLE answers ADD COLUMN IF NOT EXISTS created_at TIMESTAMP")
+    c.execute("ALTER TABLE answers ADD COLUMN IF NOT EXISTS education_level TEXT")
     c.execute("""
         CREATE TABLE IF NOT EXISTS progress (
             user_id BIGINT PRIMARY KEY,
@@ -106,7 +108,8 @@ def save_answer(db_id, field, value):
     cols = ["fio","institution","specialty","study_group","course","form_of_study",
             "contacts","employment_status","target_contract","experience",
             "practice_eval","events","resume_status","interview_training",
-            "special_status","military","maternity","graduate","post_plans","help_needed"]
+            "special_status","military","maternity","graduate","post_plans","help_needed",
+            "education_level"]
     if field not in cols:
         return
     conn = get_db()
@@ -309,7 +312,10 @@ STEPS = [
     "employment_status", "target_contract", "experience",
     "practice_eval", "events", "resume_status",
     "interview_training", "special_status", "military",
-    "maternity", "graduate", "post_plans", "help_needed"
+    "maternity", "graduate", "post_plans", "help_needed",
+    # Новый вопрос добавляем в конец, чтобы не сбить step_index у тех, кто
+    # уже заполняет анкету.
+    "education_level"
 ]
 STEP_TO_DB = {s: s for s in STEPS}
 
@@ -351,9 +357,10 @@ QUESTIONS = {
         "Планируете ли вы уходить в отпуск по уходу за ребёнком "
         "в период обучения или сразу после окончания обучения (или продолжать уже начатый отпуск)?"
     ),
-    "graduate": "Являетесь ли вы студентом выпускного курса (оканчиваете программу в текущем учебном году)?",
+    "graduate": "Являетесь ли вы студентом последнего (выпускного) курса? Программа обучения заканчивается в текущем учебном году (кто-то учится 2 года, кто-то 4 года — отметьте «да», если этот курс для вас последний).",
     "post_plans": "Ваши планы после выпуска. Выберите один или несколько вариантов, указав их номера через запятую (например: 1, 3):",
-    "help_needed": "Какую помощь от Кадрового центра «Работа России» вы бы считали наиболее полезной? Выберите все подходящие варианты, указав их номера через запятую (например: 1, 2, 4):"
+    "help_needed": "Какую помощь от Кадрового центра «Работа России» вы бы считали наиболее полезной? Выберите все подходящие варианты, указав их номера через запятую (например: 1, 2, 4):",
+    "education_level": "На каком уровне образования вы обучаетесь? Выберите один вариант, указав его номер:"
 }
 
 OPTIONS = {
@@ -397,7 +404,7 @@ OPTIONS = {
     ],
     "military": ["да, планируется призыв", "нет / не подлежу призыву / вопрос уже решён (служба пройдена и др.)"],
     "maternity": ["да, планирую", "пока не планирую"],
-    "graduate": ["да, я учусь на выпускном курсе", "нет, я не на выпускном курсе"],
+    "graduate": ["да, это мой последний (выпускной) курс", "нет, я не на последнем курсе"],
     "post_plans": [
         "У меня есть подписанный трудовой договор (или договор на целевое обучение)",
         "Есть устная договорённость с работодателем, но без подписанных документов",
@@ -416,6 +423,10 @@ OPTIONS = {
         "Заключение договора с работодателем на целевое обучение",
         "Помощь с ЕЦП «Работа России»",
         "Другое (укажите)"
+    ],
+    "education_level": [
+        "СПО (среднее профессиональное образование: колледж, техникум, училище)",
+        "ВО (высшее образование: бакалавриат, специалитет, магистратура)"
     ]
 }
 MULTI_STEPS = ["post_plans", "help_needed"]
@@ -462,7 +473,7 @@ EXPORT_HEADERS = {
     "interview_training": "Тренинги по собеседованию", "special_status": "Особый статус",
     "military": "Призыв на военную службу", "maternity": "Отпуск по уходу за ребёнком",
     "graduate": "Выпускной курс", "post_plans": "Планы после выпуска",
-    "help_needed": "Нужная помощь",
+    "help_needed": "Нужная помощь", "education_level": "Уровень образования",
     "consent_status": "Согласие на обработку ПД",
     "created_at": "Дата заполнения",
 }
@@ -753,6 +764,33 @@ def calculate_scores(row):
     total = sum(v for v in scores.values())
     return scores, total
 
+def normalize_education_level(value):
+    """Свести ответ студента об уровне образования к «СПО» / «ВО» / пустой строке."""
+    text = str(value or "").strip().casefold()
+    if not text:
+        return ""
+    if text.startswith("спо") or ("средн" in text and "профессиональн" in text):
+        return "СПО"
+    if re.match(r"^во\b", text) or "высшее образование" in text:
+        return "ВО"
+    return ""
+
+
+def detect_education_level(row):
+    """Уровень обучения: из ответа студента (СПО/ВО), иначе по названию заведения."""
+    explicit = normalize_education_level(row.get("education_level"))
+    if explicit:
+        return explicit
+    institution = str(row.get("institution") or "").strip().casefold()
+    if not institution:
+        return "Не указано"
+    if any(marker in institution for marker in ("колледж", "техникум", "училище")):
+        return "СПО"
+    if any(marker in institution for marker in ("фгбоу во", "вгу", "университет", "академия", "институт", "юстиции")):
+        return "ВО"
+    return "СПО"
+
+
 # ----------------- ВЫГРУЗКА -----------------
 def generate_xlsx(today_only=False):
     conn = get_db()
@@ -815,6 +853,8 @@ def generate_xlsx(today_only=False):
 
     district_headers = [
         "ФИО", "Учебное заведение", "Контакты",
+        "Курс", "Уровень образования", "Выпускной курс",
+        "Отпуск по уходу за ребёнком",
         "Статус занятости", "Целевой договор", "Опыт работы",
         "Оценка практик", "Мероприятия", "Резюме",
         "Собеседование", "Особый статус", "Военный призыв", "Сумма баллов",
@@ -839,10 +879,14 @@ def generate_xlsx(today_only=False):
             ws2.cell(row=row_idx, column=1, value=r.get("fio") or "")
             ws2.cell(row=row_idx, column=2, value=r.get("institution") or "")
             ws2.cell(row=row_idx, column=3, value=r.get("contacts") or "")
-            for i, key in enumerate(score_keys, start=4):
+            ws2.cell(row=row_idx, column=4, value=r.get("course") or "")
+            ws2.cell(row=row_idx, column=5, value=detect_education_level(r) or "")
+            ws2.cell(row=row_idx, column=6, value=r.get("graduate") or "")
+            ws2.cell(row=row_idx, column=7, value=r.get("maternity") or "")
+            for i, key in enumerate(score_keys, start=8):
                 val = scores.get(key)
                 ws2.cell(row=row_idx, column=i, value=val if val is not None else "")
-            total_cell = ws2.cell(row=row_idx, column=13, value=total)
+            total_cell = ws2.cell(row=row_idx, column=17, value=total)
             total_cell.font = bold_font
             total_cell.fill = total_fill
             row_idx += 1
@@ -908,7 +952,8 @@ async def export_to_max(session, chat_id, today_only=False, user_id=None):
         msg = (
             f"{header}"
             "• Лист «Анкеты» — полные ответы, отсортированы по времени (новые внизу)\n"
-            "• Листы по районам — ФИО, учебное заведение, контакты, баллы и сумма:\n\n"
+            "• Листы по районам — ФИО, учебное заведение, контакты, курс, уровень образования, "
+            "выпускной курс, отпуск по уходу за ребёнком, баллы и сумма:\n\n"
             f"{sheets_text}\n\n"
             f"Всего анкет: {len(rows)}"
         )

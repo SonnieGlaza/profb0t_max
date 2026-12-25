@@ -40,6 +40,7 @@ KLIMOV_NAMES = [
 ANKETA_HEADERS = [
     ("user_id", "ID пользователя"), ("fio", "ФИО"), ("institution", "Учебное заведение"),
     ("specialty", "Специальность"), ("study_group", "Учебная группа"), ("course", "Курс"),
+    ("education_level", "Уровень образования"),
     ("form_of_study", "Форма обучения"), ("contacts", "Контакты"),
     ("employment_status", "Статус занятости"), ("target_contract", "Целевой договор"),
     ("experience", "Опыт работы"), ("practice_eval", "Оценка практик"),
